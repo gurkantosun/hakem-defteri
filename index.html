@@ -1216,6 +1216,7 @@ async function initApp(){
   initDateSelectors();
   renderErrorTags();
   renderDashboard();renderMatches();renderCalendar();renderAnalysis();renderGoals();renderQuizHistory();
+  if(!window._statusTimer){window._statusTimer=setInterval(()=>{try{renderDashboard();renderMatches();renderCalendar();}catch(e){}},60000);}
   updateHeaderStats();
   updateSeasonBtns();
   // Bölge linkini Firebase'den çek, ayarları yükle, sonra tara
@@ -1238,8 +1239,8 @@ async function initApp(){
 
 async function autoMarkOverdueMatches(){
   const today = todayStr();
-  // upcoming:true ama tarihi geçmiş veya bugün olan → upcoming:false yap
-  const overdue = matches.filter(m => m.upcoming === true && m.date <= today);
+  // upcoming:true ama gün tamamen geçmiş → upcoming:false yap (bugünkü maçlar saati gelince 'Değerlendirme Bekleyen' olur)
+  const overdue = matches.filter(m => m.upcoming === true && m.date < today);
   for(const m of overdue){
     try{
       await window._FB.updateMatch(currentUser.uid, m.id, {...m, upcoming:false});
@@ -1252,9 +1253,19 @@ async function autoMarkOverdueMatches(){
 }
 
 
-const todayStr=()=>new Date().toISOString().slice(0,10);
-const isFuture=m=>m.upcoming===true&&m.date>todayStr();
-const isOverdue=m=>m.upcoming===true&&m.date<=todayStr();
+// Yerel tarih (UTC değil) — Türkiye'de gece 21:00'den sonra gün kayıyordu
+const todayStr=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+// Maç başladı mı? Tarih + saat birlikte kontrol edilir. Saat yoksa gün bitene kadar başlamamış sayılır.
+function hasMatchStarted(dateStr,timeStr){
+  if(!dateStr) return false;
+  const [y,mo,d]=String(dateStr).split('-').map(Number);
+  if(!y||!mo||!d) return false;
+  const tm=String(timeStr||'').match(/(\d{1,2})[:.](\d{2})/);
+  const start=tm ? new Date(y,mo-1,d,+tm[1],+tm[2],0) : new Date(y,mo-1,d,23,59,59);
+  return Date.now()>=start.getTime();
+}
+const isFuture=m=>m.upcoming===true&&!hasMatchStarted(m.date,m.time);
+const isOverdue=m=>m.upcoming===true&&hasMatchStarted(m.date,m.time);
 const isPast=m=>!m.upcoming;
 
 // Sıralama: tarih (yıl-ay-gün) + saat birlikte, en yeni en üstte
@@ -2207,11 +2218,9 @@ function mapCategory(raw){
   return String(raw).trim();
 }
 
-function isFutureDate(dateStr){
+function isFutureDate(dateStr,timeStr){
   if(!dateStr) return false;
-  const today = new Date(); today.setHours(0,0,0,0);
-  const d = new Date(dateStr);
-  return d > today; // bugünün maçı oynandı sayılır (upcoming:false)
+  return !hasMatchStarted(dateStr,timeStr); // maç saati gelmediyse yaklaşan
 }
 
 async function fetchSheetData(sheetId, gid){
@@ -2424,6 +2433,7 @@ async function autoSyncOnLoad(){
   let allNew = [];
   let anyProgramChanged = false;
   let cancelledMatches = [];
+  let changedMatches = [];
 
   // Bölge linki kaydedilmişse onu da tara
   const bolgeUrl = localStorage.getItem('hd_bolge_url') || '';
@@ -2497,6 +2507,34 @@ async function autoSyncOnLoad(){
           }
           return f.date === saved.date && f.time === saved.time;
         });
+        // Hâlâ atanmışsa: hakem partner / salon / rol / gözlemci / takım değişti mi?
+        if(stillAssigned){
+          const f = found.find(x => {
+            if(type === 'okul') return x.date===saved.date && x.time===saved.time && x.venue && saved.venue && x.venue.trim().toUpperCase()===saved.venue.trim().toUpperCase();
+            return x.date===saved.date && x.time===saved.time;
+          });
+          if(f){
+            const nz = v => String(v||'').toLocaleLowerCase('tr').replace(/\s+/g,' ').trim();
+            const diffs = []; const patch = {};
+            if(nz(f.partner) !== nz(saved.partners)){ diffs.push('Hakem: '+(saved.partners||'—')+' → '+(f.partner||'—')); patch.partners = f.partner||''; }
+            if(f.venue && nz(f.venue) !== nz(saved.venue)){ diffs.push('Salon: '+(saved.venue||'—')+' → '+f.venue); patch.venue = f.venue; }
+            if(f.role && f.role !== saved.role){ diffs.push('Görev: '+(saved.role||'—')+' → '+f.role); patch.role = f.role; }
+            if(type==='bolge' && nz(f.observer) !== nz(saved.observer||'Yok')){ diffs.push('Gözlemci: '+(saved.observer||'Yok')+' → '+f.observer); patch.observer = f.observer; }
+            if(type!=='okul'){
+              if(f.homeTeam && nz(f.homeTeam) !== nz(saved.homeTeam)){ diffs.push('Ev sahibi: '+(saved.homeTeam||'—')+' → '+f.homeTeam); patch.homeTeam = f.homeTeam; }
+              if(f.awayTeam && nz(f.awayTeam) !== nz(saved.awayTeam)){ diffs.push('Deplasman: '+(saved.awayTeam||'—')+' → '+f.awayTeam); patch.awayTeam = f.awayTeam; }
+            }
+            if(diffs.length){
+              try{
+                const upd = {...saved, ...patch};
+                await window._FB.updateMatch(currentUser.uid, saved.id, upd);
+                const ai = allMatches.findIndex(x=>x.id===saved.id); if(ai>=0) allMatches[ai]=upd;
+                const mi = matches.findIndex(x=>x.id===saved.id); if(mi>=0) matches[mi]=upd;
+              }catch(e){ console.error('Değişiklik güncelleme hatası:', e); }
+              changedMatches.push({match:saved, diffs});
+            }
+          }
+        }
         // Sheets'te bu satır var mı ama bana atanmamış mı?
         if(!stillAssigned){
           // Rows içinde bu tarih+saat satırı var mı?
@@ -2538,10 +2576,11 @@ async function autoSyncOnLoad(){
   // Tarama göstergesini kapat
   if(indicator) indicator.style.display = 'none';
 
-  showSyncNotification(allNew, anyProgramChanged, cancelledMatches);
+  if(changedMatches.length){ try{ renderDashboard(); renderMatches(); renderCalendar(); }catch(e){} }
+  showSyncNotification(allNew, anyProgramChanged, cancelledMatches, changedMatches);
 }
 
-function showSyncNotification(allNew, anyProgramChanged, cancelledMatches=[]){
+function showSyncNotification(allNew, anyProgramChanged, cancelledMatches=[], changedMatches=[]){
   const notif   = document.getElementById('dashboard-notification');
   const text    = document.getElementById('dashboard-notification-text');
   const sub     = document.getElementById('dashboard-notification-sub');
@@ -2563,6 +2602,23 @@ function showSyncNotification(allNew, anyProgramChanged, cancelledMatches=[]){
       const el = document.getElementById('dashboard-notification');
       if(el) el.style.background = 'linear-gradient(135deg,#7a1a1a,#5a0a0a)';
     });
+    return;
+  }
+
+  if(changedMatches.length > 0){
+    icon.textContent = '🔄';
+    text.textContent = changedMatches.length === 1
+      ? `"${changedMatches[0].match.name || changedMatches[0].match.venue}" maçında değişiklik var!`
+      : `${changedMatches.length} yaklaşan maçında değişiklik var!`;
+    sub.textContent = changedMatches.map(c=>`📅 ${c.match.date} ${c.match.time||''}\n   ${c.diffs.join('\n   ')}`).join('\n');
+    sub.style.whiteSpace = 'pre-line';
+    notif.style.background = '';
+    if(allNew.length > 0){
+      gotoBtn.style.display = 'block';
+      syncFoundMatches = allNew; renderSyncResults();
+      document.getElementById('sync-results').style.display = 'block';
+    } else gotoBtn.style.display = 'none';
+    notif.style.display = 'flex';
     return;
   }
 
@@ -3189,7 +3245,7 @@ async function saveSingleSyncMatch(idx){
   const m = syncFoundMatches[idx];
   if(!m) return;
   try{
-    const isUpcoming = isFutureDate(m.date);
+    const isUpcoming = isFutureDate(m.date,m.time);
     const obj={season:activeSeason,date:m.date,time:m.time,matchType:m.matchType,category:m.category,name:m.name,
       homeTeam:m.homeTeam||'',awayTeam:m.awayTeam||'',league:'',score:'',venue:m.venue||'',
       role:m.role||'',partners:m.partner||'',observer:m.observer||'Yok',
@@ -3209,7 +3265,7 @@ async function saveAllSyncMatches(){
   let saved=0;
   for(const m of [...syncFoundMatches]){
     try{
-      const isUpcoming = isFutureDate(m.date);
+      const isUpcoming = isFutureDate(m.date,m.time);
       const obj={season:activeSeason,date:m.date,time:m.time,matchType:m.matchType,category:m.category,name:m.name,
         homeTeam:m.homeTeam||'',awayTeam:m.awayTeam||'',league:'',score:'',venue:m.venue||'',
         role:m.role||'',partners:m.partner||'',observer:m.observer||'Yok',
@@ -3296,7 +3352,7 @@ function parseRowsToMatchesAll(rows, matchType, userName, pastOnly=false){
     const matchName = matchType === 'okul'
       ? (homeTeam || venue || 'Okul Maçı')
       : (homeTeam && awayTeam ? homeTeam + ' – ' + awayTeam : category || 'Maç');
-    const isUpcoming = isFutureDate(dateStr);
+    const isUpcoming = isFutureDate(dateStr,time);
     found.push({ date:dateStr, time, matchType, homeTeam, awayTeam, category, venue, role, partner, observer, name:matchName, upcoming:isUpcoming });
   }
   return found;
