@@ -617,8 +617,12 @@ hr{border:none;border-top:1px solid var(--border);margin:10px 0;}
         <button class="cat-btn" onclick="selectCat(this,'U17')">U17</button>
         <button class="cat-btn" onclick="selectCat(this,'U18')">U18</button>
       </div>
-      <label>💰 Maç Başı Ücret (₺)</label>
-      <input type="number" id="m-ozel-ucret" min="0" step="0.01" placeholder="örn: 1200" autocomplete="off">
+    </div>
+
+    <div style="margin-bottom:10px;">
+      <label>💰 Bu Maça Özel Ücret (₺) <span style="font-weight:400;color:var(--text3);">— boş bırakırsan varsayılan ücret</span></label>
+      <input type="number" id="m-ozel-ucret" min="0" step="0.01" placeholder="varsayılan" autocomplete="off">
+      <div id="m-ucret-hint" style="font-size:10px;color:var(--text3);margin-top:3px;"></div>
     </div>
 
     <div class="form-row">
@@ -1582,6 +1586,14 @@ function setType(btn,val){
   document.getElementById('okul-fields').style.display=val==='okul'?'':'none';
   document.getElementById('ozellig-fields').style.display=val==='ozellig'?'':'none';
   selectedCat='';document.querySelectorAll('.cat-btn').forEach(b=>b.classList.remove('active'));
+  updateFeeHint();
+}
+function updateFeeHint(){
+  const h=document.getElementById('m-ucret-hint'); if(!h) return;
+  const cfg=getSeasonCfg();
+  const def=matchType==='ozellig'?cfg.ozelUcret:matchType==='okul'?cfg.okulUcret:cfg.bolgeUcret;
+  const inp=document.getElementById('m-ozel-ucret'); if(inp) inp.placeholder=def.toLocaleString('tr-TR',{minimumFractionDigits:2});
+  h.textContent='Varsayılan: '+def.toLocaleString('tr-TR',{minimumFractionDigits:2})+' ₺ (3x3 gibi farklı ücretli maçlarda buraya yaz)';
 }
 function selectCat(btn,cat){
   selectedCat=cat;document.querySelectorAll('.cat-btn').forEach(b=>b.classList.remove('active'));btn.classList.add('active');
@@ -1620,9 +1632,7 @@ async function saveMatch(){
     :matchType==='ozellig'
       ?([homeVal,awayVal].filter(Boolean).join(' – ')||`Özel Lig — ${selectedCat}`)
       :(selectedCat||'Okul Maçı');
-  const ozelUcretVal = matchType==='ozellig'
-    ? (parseFloat(String(document.getElementById('m-ozel-ucret').value).replace(',','.')) || null)
-    : null;
+  const ozelUcretVal = parseFloat(String(document.getElementById('m-ozel-ucret').value).replace(',','.')) || null;
   const obj={
     season:activeSeason,date,time,matchType,category:selectedCat,name,
     homeTeam:homeVal,
@@ -1635,7 +1645,7 @@ async function saveMatch(){
     errors:allErr,comment:document.getElementById('m-comment').value.trim(),
     keymom:document.getElementById('m-keymom').value.trim(),
     upcoming:matchStatus==='upcoming',
-    ...(ozelUcretVal !== null ? { ozelUcret: ozelUcretVal } : {}),
+    ozelUcret: ozelUcretVal,
   };
   let savedOK=false;
   try{
@@ -1674,7 +1684,7 @@ async function saveMatch(){
 }
 
 function resetFormFields(){
-  ['m-home','m-away','m-home-ozel','m-away-ozel','m-venue','m-partners','m-obs-name','m-comment','m-keymom','m-custom-error','m-ozel-ucret'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  ['m-home','m-away','m-home-ozel','m-away-ozel','m-venue','m-partners','m-obs-name','m-comment','m-keymom','m-custom-error','m-ozel-ucret'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';}); try{updateFeeHint();}catch(e){}
   document.getElementById('m-role').value='';
   currentRating=0;selectedErrors=[];selectedCat='';
   document.querySelectorAll('.star').forEach(s=>s.classList.remove('active'));
@@ -1689,7 +1699,7 @@ function cancelEdit(){
   document.getElementById('form-title').textContent='🏀 Yeni Maç Kaydı';
   document.getElementById('cancel-edit-btn').style.display='none';
   document.getElementById('duplicate-btn').style.display='none';
-  ['m-home','m-away','m-home-ozel','m-away-ozel','m-venue','m-partners','m-obs-name','m-comment','m-keymom','m-custom-error','m-ozel-ucret'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  ['m-home','m-away','m-home-ozel','m-away-ozel','m-venue','m-partners','m-obs-name','m-comment','m-keymom','m-custom-error','m-ozel-ucret'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';}); try{updateFeeHint();}catch(e){}
   document.getElementById('m-role').value='';
   currentRating=0;selectedErrors=[];selectedCat='';
   document.querySelectorAll('.star').forEach(s=>s.classList.remove('active'));
@@ -1714,12 +1724,12 @@ function openEditForm(id){
   if(m.matchType==='ozellig'){
     document.getElementById('m-home-ozel').value=m.homeTeam||'';
     document.getElementById('m-away-ozel').value=m.awayTeam||'';
-    const ucretEl = document.getElementById('m-ozel-ucret');
-    if(ucretEl) ucretEl.value = m.ozelUcret > 0 ? m.ozelUcret : '';
   }else{
     document.getElementById('m-home').value=m.homeTeam||'';
     document.getElementById('m-away').value=m.awayTeam||'';
   }
+  { const ucretEl = document.getElementById('m-ozel-ucret'); if(ucretEl) ucretEl.value = m.ozelUcret > 0 ? m.ozelUcret : ''; }
+  updateFeeHint();
   document.getElementById('m-venue').value=m.venue||'';
   document.getElementById('m-role').value=m.role||'';
   document.getElementById('m-partners').value=m.partners||'';
@@ -1925,7 +1935,7 @@ function openMatchDetail(id){
     </div>
     ${m.score?`<p style="font-size:11px;color:var(--text2);margin-bottom:6px;">📊 ${m.score}</p>`:''}
     ${m.venue?`<p style="font-size:10px;color:var(--text3);margin-bottom:6px;">📍 ${m.venue}${m.partners?' · 🤝 '+m.partners:''}</p>`:''}
-    ${m.matchType==='ozellig'&&!m.upcoming?`<p style="font-size:10px;color:var(--good);margin-bottom:6px;">💰 ${getMatchFee(m).toLocaleString('tr-TR',{minimumFractionDigits:2})} ₺${!m.ozelUcret?` <span style="color:var(--text3)">(varsayılan)</span>`:''}</p>`:''}
+    ${(m.matchType==='ozellig'||m.ozelUcret>0)&&!m.upcoming?`<p style="font-size:10px;color:var(--good);margin-bottom:6px;">💰 ${getMatchFee(m).toLocaleString('tr-TR',{minimumFractionDigits:2})} ₺${!m.ozelUcret?` <span style="color:var(--text3)">(varsayılan)</span>`:''}</p>`:''}
     ${m.observer&&m.observer!=='Yok'?`<p style="font-size:10px;color:var(--text3);margin-bottom:6px;">👁️ ${m.observer}</p>`:''}
     ${m.errors&&m.errors.length?`<div style="margin-bottom:9px;"><div class="section-title" style="font-size:10px;">⚠️ Hatalar (${m.errors.length})</div>${m.errors.map(e=>`<div class="error-list-item">${e}</div>`).join('')}</div>`:''}
     ${m.comment?`<div style="margin-bottom:9px;"><div class="section-title" style="font-size:10px;">💬 Yorum</div><div class="note-block">${m.comment}</div></div>`:''}
@@ -2890,9 +2900,8 @@ function renderPartnersTab(){
 // Maçın temel ücreti (ek ödeme hariç)
 function getMatchFee(m){
   const cfg = SEASONS[m.season] || getSeasonCfg();
-  if(m.matchType === 'ozellig'){
-    return (m.ozelUcret && m.ozelUcret > 0) ? m.ozelUcret : cfg.ozelUcret;
-  }
+  if(m.ozelUcret && m.ozelUcret > 0) return m.ozelUcret; // maça özel ücret (3x3 vb.) — tüm türlerde geçerli
+  if(m.matchType === 'ozellig') return cfg.ozelUcret;
   if(m.matchType === 'okul') return cfg.okulUcret;
   return cfg.bolgeUcret;
 }
@@ -2902,6 +2911,23 @@ function getEkOdeme(m){
   if(m.matchType !== 'bolge') return 0;
   const cfg = SEASONS[m.season] || getSeasonCfg();
   return cfg.bolgeEk;
+}
+
+async function editMatchFee(id){
+  const m = allMatches.find(x=>x.id===id); if(!m) return;
+  const cur = (m.ozelUcret>0 ? m.ozelUcret : '');
+  const def = (()=>{const c=SEASONS[m.season]||getSeasonCfg(); return m.matchType==='ozellig'?c.ozelUcret:m.matchType==='okul'?c.okulUcret:c.bolgeUcret;})();
+  const v = prompt('Bu maç için ücret (₺).\nVarsayılan: '+def+' ₺\nVarsayılana dönmek için boş bırak:', cur);
+  if(v===null) return;
+  const num = parseFloat(String(v).replace(',','.'));
+  const val = (num>0) ? num : null;
+  try{
+    await window._FB.updateMatch(currentUser.uid, id, {ozelUcret: val});
+    m.ozelUcret = val;
+    const mm = matches.find(x=>x.id===id); if(mm) mm.ozelUcret = val;
+    renderUcretTab(); renderRaporlar(); renderMatches();
+    showToast(val ? '✅ Maç ücreti güncellendi' : '✅ Varsayılan ücrete dönüldü');
+  }catch(e){ showToast('❌ Kaydedilemedi: '+e.message); }
 }
 
 let ucretStatusFilter = 'all';   // all | paid | unpaid
@@ -3162,7 +3188,8 @@ function renderUcretTab(){
         <div style="font-size:11px;font-weight:600;color:var(--text);margin-bottom:2px;">${m.name||'Ma\u00e7'}</div>
         ${parts?`<div style="font-size:10px;color:var(--text3);line-height:1.5;">${parts}</div>`:''}
         <div style="font-size:10px;font-family:'Bebas Neue',sans-serif;color:${macPaid?'var(--good)':'var(--text3)'};margin-top:3px;">
-          Ma\u00e7 \u00fccreti: ${getMatchFee(m).toLocaleString('tr-TR',{minimumFractionDigits:2})} \u20ba
+          Ma\u00e7 \u00fccreti: ${getMatchFee(m).toLocaleString('tr-TR',{minimumFractionDigits:2})} \u20ba${m.ozelUcret>0?' <span style="color:var(--accent);">(\u00f6zel)</span>':''}
+          <button onclick="editMatchFee('${m.id}')" style="margin-left:6px;padding:1px 7px;border-radius:5px;border:1px solid var(--border);background:transparent;color:var(--text3);font-size:10px;cursor:pointer;">\u270f\ufe0f \u00dccreti d\u00fczenle</button>
         </div>
       </div>`;
     }).join('');
